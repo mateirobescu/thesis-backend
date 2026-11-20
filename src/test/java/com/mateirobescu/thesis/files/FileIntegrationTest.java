@@ -22,9 +22,11 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -63,6 +65,9 @@ class FileIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
     private User owner;
     private Project project;
 
@@ -79,8 +84,13 @@ class FileIntegrationTest {
         jdbcTemplate.execute("TRUNCATE TABLE users CASCADE");
     }
 
+    /** A create command with a fresh file id, as the client generates it */
+    private FileCreateCommand commandAt(UUID projectId, String path) {
+        return new FileCreateCommand(projectId, UUID.randomUUID(), path, owner.getId());
+    }
+
     private File fileAt(Project project, String path) {
-        return File.builder().project(project).owner(owner).path(path).build();
+        return File.builder().id(UUID.randomUUID()).project(project).owner(owner).path(path).build();
     }
 
     @Test
@@ -95,7 +105,7 @@ class FileIntegrationTest {
 
     @Test
     void should_throwConflict_whenFileIsCreatedAtAnExistingPath() {
-        FileCreateCommand command = new FileCreateCommand(project.getId(), PATH, owner.getId());
+        FileCreateCommand command = commandAt(project.getId(), PATH);
         fileService.createFile(command);
 
         assertThrows(ConflictException.class, () -> fileService.createFile(command));
@@ -103,11 +113,10 @@ class FileIntegrationTest {
 
     @Test
     void should_allowThePath_whenTheFileAtItIsSoftDeleted() {
-        FileCreateCommand command = new FileCreateCommand(project.getId(), PATH, owner.getId());
-        File first = fileService.createFile(command);
+        File first = fileService.createFile(commandAt(project.getId(), PATH));
         fileService.deleteFile(project.getId(), first.getId());
 
-        File second = assertDoesNotThrow(() -> fileService.createFile(command));
+        File second = assertDoesNotThrow(() -> fileService.createFile(commandAt(project.getId(), PATH)));
 
         assertNotEquals(first.getId(), second.getId());
     }
@@ -116,16 +125,17 @@ class FileIntegrationTest {
     void should_allowTheSamePath_inDifferentProjects() {
         Project otherProject = projectService.createProject(
                 new ProjectCreateCommand(project.getWorkspace().getId(), "Other Doe Project", null, owner.getId()));
-        fileService.createFile(new FileCreateCommand(project.getId(), PATH, owner.getId()));
+        fileService.createFile(commandAt(project.getId(), PATH));
 
-        assertDoesNotThrow(() -> fileService.createFile(new FileCreateCommand(otherProject.getId(), PATH, owner.getId())));
+        assertDoesNotThrow(() -> fileService.createFile(commandAt(otherProject.getId(), PATH)));
     }
 
     @Test
     void should_rejectTheStaleSave_whenFileIsSavedFromAnOldCopy() {
-        File created = fileService.createFile(new FileCreateCommand(project.getId(), PATH, owner.getId()));
-        File first = fileRepository.findById(created.getId()).orElseThrow();
-        File second = fileRepository.findById(created.getId()).orElseThrow();
+        File created = fileService.createFile(commandAt(project.getId(), PATH));
+        FileId key = new FileId(created.getId(), project.getId());
+        File first = fileRepository.findById(key).orElseThrow();
+        File second = fileRepository.findById(key).orElseThrow();
         fileRepository.save(first.markDeleted());
 
         assertThrows(ObjectOptimisticLockingFailureException.class, () -> fileRepository.save(second.markDeleted()));
@@ -133,7 +143,7 @@ class FileIntegrationTest {
 
     @Test
     void should_throwNotFound_whenFileByIdIsSoftDeleted() {
-        File created = fileService.createFile(new FileCreateCommand(project.getId(), PATH, owner.getId()));
+        File created = fileService.createFile(commandAt(project.getId(), PATH));
         fileService.deleteFile(project.getId(), created.getId());
 
         assertThrows(NotFoundException.class, () -> fileService.getFileById(project.getId(), created.getId()));
@@ -141,7 +151,7 @@ class FileIntegrationTest {
 
     @Test
     void should_returnEmpty_whenFileFoundByPathIsSoftDeleted() {
-        File created = fileService.createFile(new FileCreateCommand(project.getId(), PATH, owner.getId()));
+        File created = fileService.createFile(commandAt(project.getId(), PATH));
         fileService.deleteFile(project.getId(), created.getId());
 
         assertTrue(fileService.findFileByPath(project.getId(), PATH).isEmpty());
@@ -149,8 +159,8 @@ class FileIntegrationTest {
 
     @Test
     void should_excludeTheFile_fromTheProjectsFiles_whenSoftDeleted() {
-        File deleted = fileService.createFile(new FileCreateCommand(project.getId(), PATH, owner.getId()));
-        File kept = fileService.createFile(new FileCreateCommand(project.getId(), "src/Other.java", owner.getId()));
+        File deleted = fileService.createFile(commandAt(project.getId(), PATH));
+        File kept = fileService.createFile(commandAt(project.getId(), "src/Other.java"));
         fileService.deleteFile(project.getId(), deleted.getId());
 
         assertEquals(List.of(kept.getId()),
@@ -161,7 +171,7 @@ class FileIntegrationTest {
     void should_throwNotFound_whenFileIsRequestedThroughAnotherProject() {
         Project otherProject = projectService.createProject(
                 new ProjectCreateCommand(project.getWorkspace().getId(), "Other Doe Project", null, owner.getId()));
-        File created = fileService.createFile(new FileCreateCommand(project.getId(), PATH, owner.getId()));
+        File created = fileService.createFile(commandAt(project.getId(), PATH));
 
         assertThrows(NotFoundException.class, () -> fileService.getFileById(otherProject.getId(), created.getId()));
     }
@@ -169,7 +179,6 @@ class FileIntegrationTest {
     @Test
     void should_createOneFileAndConflictTheRest_whenManyCreatesRaceForTheSamePath() throws Exception {
         int threads = 10;
-        FileCreateCommand command = new FileCreateCommand(project.getId(), PATH, owner.getId());
 
         try (ExecutorService executor = Executors.newFixedThreadPool(threads)) {
             CountDownLatch ready = new CountDownLatch(threads);
@@ -179,7 +188,88 @@ class FileIntegrationTest {
                 futures.add(executor.submit(() -> {
                     ready.countDown();
                     start.await();
-                    return fileService.createFile(command);
+                    return fileService.createFile(commandAt(project.getId(), PATH));
+                }));
+            }
+            ready.await();
+            start.countDown();
+
+            int created = 0;
+            for (Future<File> future : futures) {
+                try {
+                    future.get(30, TimeUnit.SECONDS);
+                    created++;
+                } catch (ExecutionException e) {
+                    assertInstanceOf(ConflictException.class, e.getCause());
+                }
+            }
+
+            assertEquals(1, created);
+            assertEquals(1, fileService.getFilesByProject(project.getId()).size());
+        }
+    }
+
+    @Test
+    void should_throwConflict_whenFileIsCreatedWithATakenId() {
+        UUID fileId = UUID.randomUUID();
+        fileService.createFile(new FileCreateCommand(project.getId(), fileId, PATH, owner.getId()));
+
+        ConflictException error = assertThrows(ConflictException.class,
+                () -> fileService.createFile(new FileCreateCommand(project.getId(), fileId, "src/Other.java", owner.getId())));
+
+        assertEquals("id", error.getField());
+    }
+
+    @Test
+    void should_allowTheSameId_inDifferentProjects() {
+        Project otherProject = projectService.createProject(
+                new ProjectCreateCommand(project.getWorkspace().getId(), "Other Doe Project", null, owner.getId()));
+        UUID fileId = UUID.randomUUID();
+        fileService.createFile(new FileCreateCommand(otherProject.getId(), fileId, "src/Other.java", owner.getId()));
+
+        assertDoesNotThrow(
+                () -> fileService.createFile(new FileCreateCommand(project.getId(), fileId, PATH, owner.getId())));
+
+        assertEquals("src/Other.java", fileService.getFileById(otherProject.getId(), fileId).getPath());
+        assertEquals(PATH, fileService.getFileById(project.getId(), fileId).getPath());
+    }
+
+    @Test
+    void should_throwConflict_whenTheTakenIdBelongsToASoftDeletedFile() {
+        UUID fileId = UUID.randomUUID();
+        fileService.createFile(new FileCreateCommand(project.getId(), fileId, PATH, owner.getId()));
+        fileService.deleteFile(project.getId(), fileId);
+
+        assertThrows(ConflictException.class,
+                () -> fileService.createFile(new FileCreateCommand(project.getId(), fileId, PATH, owner.getId())));
+    }
+
+    @Test
+    void should_createOneFileAndConflictTheRest_whenManyCreatesRaceForTheSameId() throws Exception {
+        assertOnlyOneCreateWins(command -> fileService.createFile(command));
+    }
+
+    @Test
+    void should_createOneFileAndConflictTheRest_whenManyCreatesRaceForTheSameIdInsideATransaction() throws Exception {
+        assertOnlyOneCreateWins(command -> transactionTemplate.execute(status -> fileService.createFile(command)));
+    }
+
+    /** Every thread creates the same file id at a different path, so only the primary key can tell them apart. */
+    private void assertOnlyOneCreateWins(java.util.function.Function<FileCreateCommand, File> create) throws Exception {
+        int threads = 10;
+        UUID fileId = UUID.randomUUID();
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(threads)) {
+            CountDownLatch ready = new CountDownLatch(threads);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<File>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                FileCreateCommand command =
+                        new FileCreateCommand(project.getId(), fileId, "src/File" + i + ".java", owner.getId());
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return create.apply(command);
                 }));
             }
             ready.await();

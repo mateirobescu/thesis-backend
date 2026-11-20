@@ -62,12 +62,12 @@ public class FileServiceTest {
             File persisted = Instancio.create(File.class);
             when(userService.getUserById(command.ownerId())).thenReturn(owner);
             when(projectService.getProjectById(command.projectId())).thenReturn(project);
-            when(fileRepository.save(any(File.class))).thenReturn(persisted);
+            when(fileRepository.saveAndFlush(any(File.class))).thenReturn(persisted);
 
             File result = service.createFile(command);
             assertSame(persisted, result);
 
-            verify(fileRepository).save(fileCaptor.capture());
+            verify(fileRepository).saveAndFlush(fileCaptor.capture());
             File saved = fileCaptor.getValue();
             assertEquals(command.path(), saved.getPath());
             assertSame(project, saved.getProject());
@@ -90,7 +90,7 @@ public class FileServiceTest {
                     .hasMessageContaining("File already exists")
                     .extracting(e -> ((ConflictException) e).getField()).isEqualTo("path");
 
-            verify(fileRepository, never()).save(any());
+            verify(fileRepository, never()).saveAndFlush(any());
         }
 
         @Test
@@ -101,7 +101,7 @@ public class FileServiceTest {
 
             assertThrows(NotFoundException.class, () -> service.createFile(command));
 
-            verify(fileRepository, never()).save(any());
+            verify(fileRepository, never()).saveAndFlush(any());
         }
 
         @Test
@@ -114,7 +114,7 @@ public class FileServiceTest {
 
             assertThrows(NotFoundException.class, () -> service.createFile(command));
 
-            verify(fileRepository, never()).save(any());
+            verify(fileRepository, never()).saveAndFlush(any());
         }
 
         @Test
@@ -126,7 +126,7 @@ public class FileServiceTest {
             when(projectService.getProjectById(command.projectId())).thenReturn(project);
             when(fileRepository.findByProject_IdAndPathAndDeletedAtIsNull(project.getId(), command.path()))
                     .thenReturn(Optional.empty());
-            when(fileRepository.save(any(File.class)))
+            when(fileRepository.saveAndFlush(any(File.class)))
                     .thenThrow(MockDatabaseException.constraintViolation(FileConstraints.PROJECT_PATH_UNIQUE_CONSTRAINT));
 
             assertThatThrownBy(() -> service.createFile(command))
@@ -143,7 +143,7 @@ public class FileServiceTest {
             DataIntegrityViolationException otherViolation = MockDatabaseException.otherViolation();
             when(userService.getUserById(command.ownerId())).thenReturn(owner);
             when(projectService.getProjectById(command.projectId())).thenReturn(project);
-            when(fileRepository.save(any(File.class))).thenThrow(otherViolation);
+            when(fileRepository.saveAndFlush(any(File.class))).thenThrow(otherViolation);
 
             assertThatThrownBy(() -> service.createFile(command))
                     .isSameAs(otherViolation);

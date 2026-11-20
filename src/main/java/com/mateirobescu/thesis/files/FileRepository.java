@@ -7,8 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-interface FileRepository extends JpaRepository<File, UUID> {
-    
+interface FileRepository extends JpaRepository<File, FileId> {
     /**
      * Lists the files of a project that are not soft-deleted.
      */

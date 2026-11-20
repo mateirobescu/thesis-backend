@@ -1,7 +1,10 @@
 package com.mateirobescu.thesis.operations;
 
+import com.mateirobescu.thesis.exception.ConflictException;
 import com.mateirobescu.thesis.exception.InvalidPayloadException;
 import com.mateirobescu.thesis.exception.NotFoundException;
+import com.mateirobescu.thesis.files.FileCreateCommand;
+import com.mateirobescu.thesis.files.FileService;
 import com.mateirobescu.thesis.projects.Project;
 import com.mateirobescu.thesis.projects.ProjectService;
 import com.mateirobescu.thesis.users.User;
@@ -29,9 +32,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -45,6 +50,9 @@ class OperationServiceTest {
 
     @Mock
     private UserService userService;
+
+    @Mock
+    private FileService fileService;
 
     @Mock
     private OperationPayloadParser payloadParser;
@@ -75,8 +83,12 @@ class OperationServiceTest {
     class CreateOperation {
 
         private OperationCreateCommand command() {
+            return command(OperationType.FILE_UPDATE);
+        }
+
+        private OperationCreateCommand command(OperationType type) {
             return Instancio.of(OperationCreateCommand.class)
-                    .set(field(OperationCreateCommand::type), OperationType.FILE)
+                    .set(field(OperationCreateCommand::type), type)
                     .set(field(OperationCreateCommand::payload), objectMapper.createObjectNode())
                     .create();
         }
@@ -144,6 +156,77 @@ class OperationServiceTest {
             assertThrows(NotFoundException.class, () -> service.createOperation(command));
 
             verify(operationRepository, never()).save(any());
+        }
+
+        private void stubCreation(OperationCreateCommand command, OperationPayload parsed) {
+            User user = Instancio.of(User.class).set(field(User::getId), command.userId()).create();
+            Project project = projectWithId(command.projectId());
+            Operation persisted = operation();
+            when(payloadParser.parse(command.type(), command.payload())).thenReturn(parsed);
+            when(userService.getUserById(command.userId())).thenReturn(user);
+            when(projectService.getProjectWithNewSeq(command.projectId())).thenReturn(project);
+            when(operationRepository.save(any(Operation.class))).thenReturn(persisted);
+        }
+
+        @Test
+        void should_createTheFileInTheProject_whenTypeIsFileCreate() {
+            OperationCreateCommand command = command(OperationType.FILE_CREATE);
+            FileCreateOperationPayload payload =
+                    new FileCreateOperationPayload(UUID.randomUUID(), "src/Main.java", "class Main {}");
+            stubCreation(command, payload);
+
+            service.createOperation(command);
+
+            ArgumentCaptor<FileCreateCommand> fileCommandCaptor = ArgumentCaptor.forClass(FileCreateCommand.class);
+            verify(fileService).createFile(fileCommandCaptor.capture());
+            FileCreateCommand fileCommand = fileCommandCaptor.getValue();
+            assertEquals(command.projectId(), fileCommand.projectId());
+            assertEquals(payload.fileId(), fileCommand.fileId());
+            assertEquals(payload.path(), fileCommand.path());
+            assertEquals(command.userId(), fileCommand.ownerId());
+        }
+
+        @Test
+        void should_deleteTheFileFromTheProject_whenTypeIsFileDelete() {
+            OperationCreateCommand command = command(OperationType.FILE_DELETE);
+            FileDeleteOperationPayload payload = new FileDeleteOperationPayload(UUID.randomUUID());
+            stubCreation(command, payload);
+
+            service.createOperation(command);
+
+            verify(fileService).deleteFile(command.projectId(), payload.fileId());
+            verifyNoMoreInteractions(fileService);
+        }
+
+        @Test
+        void should_leaveTheFilesAlone_whenTypeIsFileUpdate() {
+            OperationCreateCommand command = command(OperationType.FILE_UPDATE);
+            stubCreation(command, Instancio.create(FileOperationPayload.class));
+
+            service.createOperation(command);
+
+            verifyNoInteractions(fileService);
+        }
+
+        @Test
+        void should_propagateTheConflict_whenTheFileCannotBeCreated() {
+            OperationCreateCommand command = command(OperationType.FILE_CREATE);
+            stubCreation(command, new FileCreateOperationPayload(UUID.randomUUID(), "src/Main.java", ""));
+            when(fileService.createFile(any(FileCreateCommand.class)))
+                    .thenThrow(new ConflictException("id", "File already exists"));
+
+            assertThrows(ConflictException.class, () -> service.createOperation(command));
+        }
+
+        @Test
+        void should_propagateTheNotFound_whenTheFileToDeleteDoesNotExist() {
+            OperationCreateCommand command = command(OperationType.FILE_DELETE);
+            FileDeleteOperationPayload payload = new FileDeleteOperationPayload(UUID.randomUUID());
+            stubCreation(command, payload);
+            doThrow(new NotFoundException("File", payload.fileId()))
+                    .when(fileService).deleteFile(command.projectId(), payload.fileId());
+
+            assertThrows(NotFoundException.class, () -> service.createOperation(command));
         }
     }
 

@@ -40,11 +40,18 @@ public class FileService {
      * @throws ConflictException with field {@code path} if a file that is not soft-deleted already has that path
      *                           in the project, whether found by the pre-check or reported by the unique index
      *                           when two creates race
+     * @throws ConflictException with field {@code id} if a file of the same project, soft-deleted or not, already
+     *                           has the id of the command, whether found by the pre-check or reported by the primary
+     *                           key when two creates race; the same id in another project is not a conflict
      * @throws NotFoundException if the owner is not an active, verified user or the project does not exist
      */
     public File createFile(FileCreateCommand command) {
         User user = userService.getUserById(command.ownerId());
         Project project = projectService.getProjectById(command.projectId());
+
+        if(fileRepository.findById(new FileId(command.fileId(), project.getId())).isPresent()) {
+            throw new ConflictException("id", "File already exists");
+        }
 
         if(findFileByPath(project.getId(), command.path()).isPresent()) {
             //TODO maybe better error message
@@ -52,16 +59,23 @@ public class FileService {
         }
 
         File file = File.builder()
+                .id(command.fileId())
                 .project(project)
                 .path(command.path())
                 .owner(user)
                 .build();
 
         try {
-            File savedFile = fileRepository.save(file);
+            // Flushed here, not left for the commit: when this runs inside the transaction of an operation, the
+            // insert would otherwise happen after the catch below and the violation would not be translated.
+            File savedFile = fileRepository.saveAndFlush(file);
             log.info("File created id={}", savedFile.getId());
             return savedFile;
         } catch (DataIntegrityViolationException exception) {
+            if (ConstraintViolations.isViolationOf(exception, FileConstraints.PRIMARY_KEY_CONSTRAINT)) {
+                log.info("Constraint violation - file create failed, the id is already taken: {}", file.getId());
+                throw new ConflictException("id", "File already exists");
+            }
             if (ConstraintViolations.isViolationOf(exception, FileConstraints.PROJECT_PATH_UNIQUE_CONSTRAINT)) {
                 log.info("Constraint violation - file create failed, a file at this path already exists: {} - {}",
                         project.getId(), file.getPath());

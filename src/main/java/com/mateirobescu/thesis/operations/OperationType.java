@@ -5,7 +5,9 @@ package com.mateirobescu.thesis.operations;
  * type is not accepted yet.
  */
 public enum OperationType {
-    FILE(FileOperationPayload.class),
+    FILE_UPDATE(FileOperationPayload.class),
+    FILE_CREATE(FileCreateOperationPayload.class),
+    FILE_DELETE(FileDeleteOperationPayload.class),
     TERMINAL(null);
 
     private final Class<? extends OperationPayload> payloadClass;

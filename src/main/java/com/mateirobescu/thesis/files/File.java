@@ -10,13 +10,14 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.UuidGenerator;
 
 import java.time.Instant;
 import java.util.UUID;
 
 /**
- * A file inside a project, identified there by its path. A path is unique per project among files that are not
+ * A file inside a project, identified by the pair (project, id) in {@link FileId} and by its path for lookups. The
+ * client generates the id, and it only has to be unique inside the project. A path is unique per project among
+ * files that are not
  * soft-deleted; this is the partial unique index {@code uk_files_project_path_active}, which cannot be expressed
  * in JPA and is defined in the Flyway migration. The file is soft-deleted through {@code deletedAt}, which
  * {@link #restoreFile()} clears again, and {@code version} is used for optimistic locking.
@@ -27,11 +28,12 @@ import java.util.UUID;
 @Builder
 @Getter
 @Table(name = "files")
+@IdClass(FileId.class)
 public class File {
     @Id
-    @UuidGenerator(style = UuidGenerator.Style.VERSION_7)
     private UUID id;
 
+    @Id
     @NotNull
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "project_id", nullable = false)

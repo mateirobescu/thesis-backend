@@ -1,6 +1,5 @@
 package com.mateirobescu.thesis.files;
 
-import com.mateirobescu.thesis.files.*;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,12 +16,12 @@ class FileController {
         this.fileService = fileService;
     }
 
-    //TODO to deprecate
-    @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public FileResponse createFile(@PathVariable UUID projectId, @Valid @RequestBody FileCreateRequest request) {
-        return FileResponse.fromFile(fileService.createFile(FileCreateCommand.fromRequest(projectId, request)));
-    }
+//    //TODO to deprecate
+//    @PostMapping
+//    @ResponseStatus(HttpStatus.CREATED)
+//    public FileResponse createFile(@PathVariable UUID projectId, @Valid @RequestBody FileCreateRequest request) {
+//        return FileResponse.fromFile(fileService.createFile(FileCreateCommand.fromRequest(projectId, request)));
+//    }
 
     @GetMapping("/{fileId}")
     public FileResponse getFile(@PathVariable UUID projectId, @PathVariable UUID fileId) {
@@ -46,21 +45,21 @@ class FileController {
         );
     }
 
-    @PatchMapping("/{fileId}")
-    public FileResponse patchFile(
-            @PathVariable UUID projectId,
-            @PathVariable UUID fileId,
-            @Valid @RequestBody FilePatchRequest request
-    ) {
-        return FileResponse.fromFile(
-                fileService.patchFile(projectId, fileId, FilePatchCommand.fromRequest(request))
-        );
-    }
-
-    //TODO maybe handle this differently?
-    @DeleteMapping("/{fileId}")
-    public ResponseEntity<Void> deleteFile(@PathVariable UUID projectId, @PathVariable UUID fileId) {
-        fileService.deleteFile(projectId, fileId);
-        return ResponseEntity.noContent().build();
-    }
+//    @PatchMapping("/{fileId}")
+//    public FileResponse patchFile(
+//            @PathVariable UUID projectId,
+//            @PathVariable UUID fileId,
+//            @Valid @RequestBody FilePatchRequest request
+//    ) {
+//        return FileResponse.fromFile(
+//                fileService.patchFile(projectId, fileId, FilePatchCommand.fromRequest(request))
+//        );
+//    }
+//
+//    //TODO maybe handle this differently?
+//    @DeleteMapping("/{fileId}")
+//    public ResponseEntity<Void> deleteFile(@PathVariable UUID projectId, @PathVariable UUID fileId) {
+//        fileService.deleteFile(projectId, fileId);
+//        return ResponseEntity.noContent().build();
+//    }
 }

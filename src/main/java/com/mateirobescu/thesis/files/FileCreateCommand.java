@@ -1,18 +1,17 @@
 package com.mateirobescu.thesis.files;
 
-import com.mateirobescu.thesis.auth.AuthUtils;
-
 import java.util.UUID;
 
 /**
- * Data needed to create a file in a project. The owner is the current user when built from a request.
+ * Data needed to create a file in a project.
  */
 public record FileCreateCommand(
         UUID projectId,
+        UUID fileId,
         String path,
         UUID ownerId
 ) {
-    public static FileCreateCommand fromRequest(UUID projectId, FileCreateRequest request) {
-        return new FileCreateCommand(projectId, request.path(), AuthUtils.getCurrentUserId());
+    public static FileCreateCommand of(UUID projectId, UUID fileId, String path, UUID ownerId) {
+        return new FileCreateCommand(projectId, fileId, path, ownerId);
     }
 }

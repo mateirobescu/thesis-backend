@@ -1,5 +1,9 @@
 package com.mateirobescu.thesis.operations;
 
+import com.mateirobescu.thesis.exception.ConflictException;
+import com.mateirobescu.thesis.exception.NotFoundException;
+import com.mateirobescu.thesis.files.File;
+import com.mateirobescu.thesis.files.FileService;
 import com.mateirobescu.thesis.projects.Project;
 import com.mateirobescu.thesis.projects.ProjectCreateCommand;
 import com.mateirobescu.thesis.projects.ProjectService;
@@ -25,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,6 +37,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Checks, against a real PostgreSQL with the Flyway migrations applied, that operations created at the same time
@@ -54,6 +60,9 @@ class OperationIntegrationTest {
 
     @Autowired
     private OperationService operationService;
+
+    @Autowired
+    private FileService fileService;
 
     @Autowired
     private OperationRepository operationRepository;
@@ -82,10 +91,26 @@ class OperationIntegrationTest {
         jdbcTemplate.execute("TRUNCATE TABLE users CASCADE");
     }
 
-    private Operation createOperation(Project project, FileOperationPayload payload) {
+    private Operation createOperation(Project project, OperationType type, OperationPayload payload) {
         return operationService.createOperation(new OperationCreateCommand(
-                owner.getId(), project.getId(), nextClientSeq++, Instant.now(), OperationType.FILE,
+                owner.getId(), project.getId(), nextClientSeq++, Instant.now(), type,
                 objectMapper.valueToTree(payload)));
+    }
+
+    private Operation createOperation(Project project, FileOperationPayload payload) {
+        return createOperation(project, OperationType.FILE_UPDATE, payload);
+    }
+
+    private Operation createFileOperation(UUID fileId, String path) {
+        return createOperation(project, OperationType.FILE_CREATE, new FileCreateOperationPayload(fileId, path, ""));
+    }
+
+    private Operation deleteFileOperation(UUID fileId) {
+        return createOperation(project, OperationType.FILE_DELETE, new FileDeleteOperationPayload(fileId));
+    }
+
+    private long projectSeq() {
+        return projectService.getProjectById(project.getId()).getSeq();
     }
 
     private Operation createOperation(Project project) {
@@ -160,6 +185,93 @@ class OperationIntegrationTest {
         List<Operation> result = operationService.getProjectOperationsWithSeqGreaterThan(project.getId(), 0L);
 
         assertEquals(List.of(mine.getSeq()), seqsOf(result));
+    }
+
+    @Test
+    void should_createTheFileAndLogTheOperation_whenTypeIsFileCreate() {
+        UUID fileId = UUID.randomUUID();
+
+        Operation operation = createFileOperation(fileId, "src/Main.java");
+
+        File file = fileService.getFileById(project.getId(), fileId);
+        assertEquals("src/Main.java", file.getPath());
+        assertEquals(owner.getId(), file.getOwner().getId());
+        assertEquals(List.of(operation.getSeq()),
+                seqsOf(operationService.getProjectOperationsWithSeqGreaterThan(project.getId(), 0L)));
+    }
+
+    @Test
+    void should_deleteTheFileAndLogTheOperation_whenTypeIsFileDelete() {
+        UUID fileId = UUID.randomUUID();
+        Operation created = createFileOperation(fileId, "src/Main.java");
+
+        Operation deleted = deleteFileOperation(fileId);
+
+        assertThrows(NotFoundException.class, () -> fileService.getFileById(project.getId(), fileId));
+        assertEquals(List.of(created.getSeq(), deleted.getSeq()),
+                seqsOf(operationService.getProjectOperationsWithSeqGreaterThan(project.getId(), 0L)));
+    }
+
+    @Test
+    void should_keepTheOperationsInOrder_whenAFileIsCreatedUpdatedAndDeleted() {
+        UUID fileId = UUID.randomUUID();
+
+        createFileOperation(fileId, "src/Main.java");
+        createOperation(project, new FileOperationPayload(fileId, 0L, 0L, "x"));
+        deleteFileOperation(fileId);
+
+        List<OperationType> types = operationService.getProjectOperationsWithSeqGreaterThan(project.getId(), 0L)
+                .stream().map(Operation::getType).toList();
+        assertEquals(List.of(OperationType.FILE_CREATE, OperationType.FILE_UPDATE, OperationType.FILE_DELETE), types);
+    }
+
+    @Test
+    void should_rollBackTheOperation_whenTheFileIdIsAlreadyTaken() {
+        UUID fileId = UUID.randomUUID();
+        createFileOperation(fileId, "src/Main.java");
+        long seqBefore = projectSeq();
+
+        assertThrows(ConflictException.class, () -> createFileOperation(fileId, "src/Other.java"));
+
+        assertEquals(1, operationRepository.count());
+        assertEquals(seqBefore, projectSeq());
+    }
+
+    @Test
+    void should_rollBackTheOperation_whenThePathIsAlreadyTaken() {
+        createFileOperation(UUID.randomUUID(), "src/Main.java");
+        long seqBefore = projectSeq();
+
+        assertThrows(ConflictException.class, () -> createFileOperation(UUID.randomUUID(), "src/Main.java"));
+
+        assertEquals(1, operationRepository.count());
+        assertEquals(seqBefore, projectSeq());
+    }
+
+    @Test
+    void should_rollBackTheOperation_whenTheFileToDeleteDoesNotExist() {
+        long seqBefore = projectSeq();
+
+        assertThrows(NotFoundException.class, () -> deleteFileOperation(UUID.randomUUID()));
+
+        assertEquals(0, operationRepository.count());
+        assertEquals(seqBefore, projectSeq());
+    }
+
+    /**
+     * Pins the current behaviour: a repeated delete is rejected and leaves no operation behind.
+     */
+    @Test
+    void should_rollBackTheOperation_whenTheFileIsDeletedTwice() {
+        UUID fileId = UUID.randomUUID();
+        createFileOperation(fileId, "src/Main.java");
+        deleteFileOperation(fileId);
+        long seqBefore = projectSeq();
+
+        assertThrows(NotFoundException.class, () -> deleteFileOperation(fileId));
+
+        assertEquals(2, operationRepository.count());
+        assertEquals(seqBefore, projectSeq());
     }
 
     @Test

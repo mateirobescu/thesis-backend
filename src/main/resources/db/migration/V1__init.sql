@@ -58,7 +58,7 @@ CREATE TABLE files (
     owner_id    uuid                        NOT NULL,
     deleted_at  timestamp(6) with time zone,
     version     bigint                      NOT NULL DEFAULT 0,
-    CONSTRAINT files_pkey PRIMARY KEY (id),
+    CONSTRAINT files_pkey PRIMARY KEY (project_id, id),
     CONSTRAINT fk_files_project FOREIGN KEY (project_id) REFERENCES projects (id),
     CONSTRAINT fk_files_owner FOREIGN KEY (owner_id) REFERENCES users (id)
 );
@@ -80,7 +80,7 @@ CREATE TABLE operations (
     payload           jsonb                       NOT NULL,
     CONSTRAINT operations_pkey PRIMARY KEY (id),
     CONSTRAINT uk_project_seq UNIQUE (project_id, seq),
-    CONSTRAINT operations_type_check CHECK (type IN ('FILE', 'TERMINAL')),
+    CONSTRAINT operations_type_check CHECK (type IN ('FILE_UPDATE', 'FILE_CREATE', 'FILE_DELETE', 'TERMINAL')),
     CONSTRAINT fk_operations_project FOREIGN KEY (project_id) REFERENCES projects (id),
     CONSTRAINT fk_operations_user FOREIGN KEY (user_id) REFERENCES users (id)
 );

@@ -77,14 +77,14 @@ class OperationControllerTest {
                 .set(field(Operation::getProject), project)
                 .set(field(Operation::getUser), user)
                 .set(field(Operation::getSeq), seq)
-                .set(field(Operation::getType), OperationType.FILE)
+                .set(field(Operation::getType), OperationType.FILE_UPDATE)
                 .set(field(Operation::getPayload), objectMapper.valueToTree(payload))
                 .create();
     }
 
     private OperationCreateRequest request(FileOperationPayload payload) {
         return new OperationCreateRequest(
-                7L, Instant.now().truncatedTo(ChronoUnit.MILLIS), OperationType.FILE, objectMapper.valueToTree(payload));
+                7L, Instant.now().truncatedTo(ChronoUnit.MILLIS), OperationType.FILE_UPDATE, objectMapper.valueToTree(payload));
     }
 
     @Nested
@@ -109,7 +109,7 @@ class OperationControllerTest {
                     .andExpect(jsonPath("$.userId").value(CURRENT_USER_ID.toString()))
                     .andExpect(jsonPath("$.projectId").value(projectId.toString()))
                     .andExpect(jsonPath("$.seq").value(3))
-                    .andExpect(jsonPath("$.type").value("FILE"))
+                    .andExpect(jsonPath("$.type").value("FILE_UPDATE"))
                     .andExpect(jsonPath("$.payload.fileId").value(payload.fileId().toString()))
                     .andExpect(jsonPath("$.envelope").doesNotExist());
 
@@ -120,7 +120,7 @@ class OperationControllerTest {
             assertEquals(projectId, command.projectId());
             assertEquals(request.clientSeq(), command.clientSeq());
             assertEquals(request.clientTimestamp(), command.clientTimestamp());
-            assertEquals(OperationType.FILE, command.type());
+            assertEquals(OperationType.FILE_UPDATE, command.type());
             assertEquals(payload, objectMapper.treeToValue(command.payload(), FileOperationPayload.class));
         }
 
@@ -154,7 +154,7 @@ class OperationControllerTest {
         @Test
         void should_return400WithPayloadErrors_whenThePayloadDoesNotMatchTheType() throws Exception {
             when(operationService.createOperation(any())).thenThrow(
-                    new InvalidPayloadException("Payload is not a valid FILE operation",
+                    new InvalidPayloadException("Payload is not a valid FILE_UPDATE operation",
                             Map.of("payload.chars", List.of("must not be null"))));
 
             mockMvc.perform(post("/projects/{projectId}/operations", UUID.randomUUID())
@@ -206,7 +206,7 @@ class OperationControllerTest {
                     .andExpect(jsonPath("$.userId").value(userId.toString()))
                     .andExpect(jsonPath("$.projectId").value(projectId.toString()))
                     .andExpect(jsonPath("$.seq").value(7))
-                    .andExpect(jsonPath("$.type").value("FILE"))
+                    .andExpect(jsonPath("$.type").value("FILE_UPDATE"))
                     .andExpect(jsonPath("$.payload.fileId").value(payload.fileId().toString()));
         }
 
@@ -246,7 +246,7 @@ class OperationControllerTest {
                     .andExpect(jsonPath("$.operations.length()").value(2))
                     .andExpect(jsonPath("$.operations[0].seq").value(5))
                     .andExpect(jsonPath("$.operations[1].seq").value(6))
-                    .andExpect(jsonPath("$.operations[0].type").value("FILE"));
+                    .andExpect(jsonPath("$.operations[0].type").value("FILE_UPDATE"));
         }
 
         @Test

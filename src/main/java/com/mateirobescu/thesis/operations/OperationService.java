@@ -2,6 +2,7 @@ package com.mateirobescu.thesis.operations;
 
 import com.mateirobescu.thesis.exception.NotFoundException;
 import com.mateirobescu.thesis.files.File;
+import com.mateirobescu.thesis.files.FileCreateCommand;
 import com.mateirobescu.thesis.files.FileService;
 import com.mateirobescu.thesis.projects.Project;
 import com.mateirobescu.thesis.projects.ProjectService;
@@ -23,18 +24,21 @@ public class OperationService {
     private final OperationRepository operationRepository;
     private final ProjectService projectService;
     private final UserService userService;
+    private final FileService fileService;
     private final ObjectMapper objectMapper;
     private final OperationPayloadParser payloadParser;
 
     public OperationService(
             OperationRepository operationRepository,
             ProjectService projectService,
-            UserService userService,
+            UserService userService, FileService fileService,
             ObjectMapper objectMapper,
-            OperationPayloadParser payloadParser) {
+            OperationPayloadParser payloadParser
+    ) {
         this.operationRepository = operationRepository;
         this.projectService = projectService;
         this.userService = userService;
+        this.fileService = fileService;
         this.objectMapper = objectMapper;
         this.payloadParser = payloadParser;
     }
@@ -67,7 +71,32 @@ public class OperationService {
         //TODO maybe handle an error here?
         Operation savedOperation = operationRepository.save(operation);
         log.info("Operation created id={}", savedOperation.getId());
+
+        handleOperation(operation);
+
         return savedOperation;
+    }
+
+    public void handleOperation(Operation operation) {
+        switch (operation.getType()) {
+            //TODO check that the file exists in the project (and is not deleted), and add tests for it
+            case FILE_UPDATE -> {}
+            case FILE_CREATE -> handleFileCreateOperation(operation);
+            case FILE_DELETE -> handleFileDeleteOperation(operation);
+        }
+    }
+
+    public void handleFileCreateOperation(Operation operation) {
+        FileCreateOperationPayload payload = objectMapper.treeToValue(operation.getPayload(), FileCreateOperationPayload.class);
+        fileService.createFile(FileCreateCommand.of(
+                operation.getProject().getId(), payload.fileId(), payload.path(), operation.getUser().getId()));
+    }
+
+    //TODO a repeated delete throws NotFound and rolls the operation back, maybe it should be idempotent; the test
+    // should_rollBackTheOperation_whenTheFileIsDeletedTwice in OperationIntegrationTest pins the current behaviour
+    public void handleFileDeleteOperation(Operation operation) {
+        FileDeleteOperationPayload payload = objectMapper.treeToValue(operation.getPayload(), FileDeleteOperationPayload.class);
+        fileService.deleteFile(operation.getProject().getId(), payload.fileId());
     }
 
     /**
